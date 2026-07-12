@@ -4,3 +4,9 @@ docs/
 *.md
 !README.md
 .claude/
+.dockerignore
+docker/
+Dockerfile
+Dockerfile*
+.github
+.vscode
