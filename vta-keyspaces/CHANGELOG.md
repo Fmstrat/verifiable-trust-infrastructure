@@ -2,6 +2,25 @@
 
 Notable changes to the published crates. Generated from conventional commits by
 [git-cliff](https://git-cliff.org) when a release is cut — do not edit by hand.
+## [0.56.1](https://github.com/Fmstrat/verifiable-trust-infrastructure/compare/vta-keyspaces-v0.56.0...vta-keyspaces-v0.56.1) — 2026-12-07
+
+
+### Added
+
+- **hcp**: Tell the person's Management Client keys of each removal event ([#3138](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3138))
+
+The VTA tells the person's Management Client keys and the target of each removal event (requested, held, resumed, cancelled, applied, lapsed) with hcp/management-client/removal-notice/0.1 (trustoverip/dtgwg-trust-tasks-tf#1512): best effort, a stable noticeId, TSP then DIDComm with the reconnect resend, re-queued by the sweep for 24 hours, settled only by the recipient's acknowledgement.
+
+
+
+### Security
+
+- **hcp**: Cap the live entries one Context Client creates per context ([#3132](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3132))
+
+A Context Client may hold at most [hcp] max_entries_per_client live HCP entries it created in one context (default 10000); a create past it is refused unavailable with retryAfter, counted under the one namespace lock.
+
+
+
 ## [0.56.0](https://github.com/OpenVTC/verifiable-trust-infrastructure/compare/vta-keyspaces-v0.55.0...vta-keyspaces-v0.56.0) — 2026-12-06
 
 

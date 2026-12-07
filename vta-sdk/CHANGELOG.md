@@ -2,6 +2,76 @@
 
 Notable changes to the published crates. Generated from conventional commits by
 [git-cliff](https://git-cliff.org) when a release is cut — do not edit by hand.
+## [0.107.0](https://github.com/Fmstrat/verifiable-trust-infrastructure/compare/vta-sdk-v0.106.0...vta-sdk-v0.107.0) — 2026-12-07
+
+
+### Added
+
+- **hcp**: Tell the person's Management Client keys of each removal event ([#3138](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3138))
+
+The VTA tells the person's Management Client keys and the target of each removal event (requested, held, resumed, cancelled, applied, lapsed) with hcp/management-client/removal-notice/0.1 (trustoverip/dtgwg-trust-tasks-tf#1512): best effort, a stable noticeId, TSP then DIDComm with the reconnect resend, re-queued by the sweep for 24 hours, settled only by the recipient's acknowledgement.
+
+- **acl**: Per-room end times and a leaf lifetime cap on an entry's room scope ([#3135](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3135))
+
+* feat(acl)!: per-room end times and a leaf lifetime cap on an entry's room scope
+
+  Layer 2 of the data-rooms agent read limits design note ([#3130](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3130)).
+
+  An item of an entry's room list (`ext["org.openvtc.rooms"]` on
+  `acl/grant/0.3` and `acl/update/0.3`) may now be an object
+  `{ "roomId", "until" }`. From `until` on the room is out of scope, as if
+  unlisted (`AclEntry::may_present_in`), which ends `rooms/keys/present`,
+  `rooms/keys/act`, `seal` with `signAsPrincipal` and every member task for
+  that room with `permissionDenied`. Before it, the leaf `present` mints
+  expires no later than `until`.
+
+  An entry may also carry `ext["org.openvtc.presentation-lifetime-secs"]`, a
+  cap of 60 s to 4 h on each presentation leaf, so a withdrawal binds an
+  issued leaf sooner. The leaf's `validUntil` is the earliest of
+  `PRESENTATION_LIFETIME`, the cap and the room's end time, read from the
+  stored entry; the `rooms.keys.present` audit detail records them.
+
+  VTI-ACL-053 extends to both: a granter whose own entry ends a room at T
+  cannot write a later or absent end for it, and a capped granter cannot
+  write a longer or absent cap.
+
+  `acl/show` and `acl/list` render a room as a plain string unless it has
+  an end time, and the cap only when set, so entries without them read as
+  before. `rooms_from_ext` reads both forms and refuses unknown object
+  members; `pnm acl rooms` gains `--until`, `--leaf-lifetime` and
+  `--leaf-lifetime-none`, and `pnm acl get` shows rooms and the cap.
+
+- **vta**: Ask for passkey attestation when enrolling a verification method (enroll-challenge 0.2) ([#3106](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3106))
+
+The VTA verifies and records a passkey verification method's attestation
+  ([#3075](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3075)), but could not ask for one: enroll-challenge 0.1's response has no
+  conveyance member, so the wallet decided alone.
+
+  vta/passkey-vms/enroll-challenge/0.2 (extends 0.1; pinned in vti-specs-vta)
+  adds `attestation`, WebAuthn's AttestationConveyancePreference, to the
+  response. The VTA states `[webauthn.attestation] passkey_vm` there:
+  "direct" by default, "none" or "indirect" by configuration. It is what the
+  relying party's own options request, and a preference only:
+  finish_enrollment still verifies whatever statement comes back and enrols
+  one that is weaker than asked, or none ("allow, record verified").
+
+  0.1 is still served, superseded by 0.2 (a SUPERSEDED_TASKS row counts it
+  and names the successor at document level). Its response never carries
+  `attestation`: 0.1's schema is closed and its generated Response is
+  deny_unknown_fields, so an older wallet would refuse the member. An older
+  wallet keeps choosing its own conveyance and still enrols. The REST
+  challenge route always carries the member, and the auth portal and
+  examples/vta-auth-demo now pass it to navigator.credentials.create instead
+  of a hard-coded "none".
+
+- Retire a cryptosuite by configuration (VTI-KEY-013) ([#3099](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3099))
+
+
+### Security
+
+- Close open low findings, slice 2 (SEC-4254) ([#3122](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3122))
+
+
 ## [0.106.0](https://github.com/OpenVTC/verifiable-trust-infrastructure/compare/vta-sdk-v0.105.0...vta-sdk-v0.106.0) — 2026-12-06
 
 

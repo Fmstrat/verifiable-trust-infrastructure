@@ -2,6 +2,32 @@
 
 Notable changes to the published crates. Generated from conventional commits by
 [git-cliff](https://git-cliff.org) when a release is cut — do not edit by hand.
+## [0.60.1](https://github.com/Fmstrat/verifiable-trust-infrastructure/compare/vta-persona-v0.60.0...vta-persona-v0.60.1) — 2026-12-07
+
+
+### Security
+
+- Close open low findings, slice 2 (SEC-4254) ([#3122](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3122))
+- Close open low findings, slice 1 (SEC-4254) ([#3126](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3126))
+- Close open low findings, slice 4 (SEC-4254) ([#3123](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3123))
+
+Fixed with tests:
+  - VTI-B166: authz-context guard strips cfg(test) items by brace matching
+    instead of truncating at the first marker; fixture tests run in CI.
+  - VTI-B168: a live memory record without key/value/version is a decode
+    error, not silently dropped (wipe could report a context empty).
+  - VTI-B170/B172: pushes to several profiles share one binding scan.
+  - VTI-B180: step-up approve-response authorizes the signer against a
+    peeked pending step-up before consuming it.
+  - VTI-B196: did:peer invitation keys must be assertionMethod Ed25519.
+
+  Rejected with reasons in the PR: B167, B175, B181, B185, B188, B189,
+  B190, B192, B194, B200.
+
+  Also removes a committed .pyc and ignores __pycache__/.
+
+
+
 ## [0.60.0](https://github.com/OpenVTC/verifiable-trust-infrastructure/compare/vta-persona-v0.59.0...vta-persona-v0.60.0) — 2026-12-06
 
 

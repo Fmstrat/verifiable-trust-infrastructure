@@ -2,6 +2,63 @@
 
 Notable changes to the published crates. Generated from conventional commits by
 [git-cliff](https://git-cliff.org) when a release is cut — do not edit by hand.
+## [0.19.0](https://github.com/Fmstrat/verifiable-trust-infrastructure/compare/vta-test-support-v0.18.0...vta-test-support-v0.19.0) — 2026-12-07
+
+
+### Added
+
+- **vta**: Ask for passkey attestation when enrolling a verification method (enroll-challenge 0.2) ([#3106](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3106))
+
+The VTA verifies and records a passkey verification method's attestation
+  ([#3075](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3075)), but could not ask for one: enroll-challenge 0.1's response has no
+  conveyance member, so the wallet decided alone.
+
+  vta/passkey-vms/enroll-challenge/0.2 (extends 0.1; pinned in vti-specs-vta)
+  adds `attestation`, WebAuthn's AttestationConveyancePreference, to the
+  response. The VTA states `[webauthn.attestation] passkey_vm` there:
+  "direct" by default, "none" or "indirect" by configuration. It is what the
+  relying party's own options request, and a preference only:
+  finish_enrollment still verifies whatever statement comes back and enrols
+  one that is weaker than asked, or none ("allow, record verified").
+
+  0.1 is still served, superseded by 0.2 (a SUPERSEDED_TASKS row counts it
+  and names the successor at document level). Its response never carries
+  `attestation`: 0.1's schema is closed and its generated Response is
+  deny_unknown_fields, so an older wallet would refuse the member. An older
+  wallet keeps choosing its own conveyance and still enrols. The REST
+  challenge route always carries the member, and the auth portal and
+  examples/vta-auth-demo now pass it to navigator.credentials.create instead
+  of a hard-coded "none".
+
+- **webauthn**: Require passkey attestation per role ([#3105](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3105))
+
+* feat(webauthn): require passkey attestation per role
+
+  Operators can now require attested authenticators for specific passkey
+  roles. The VTC reads [webauthn.attestation.require] (admin, step_up,
+  member); the VTA reads [webauthn.require] (one key per ACL role). Levels
+  are any (default), attested, configured and certified, with a
+  configurable certification floor (L1 by default). Unknown levels fail
+  config load, and so does conveyance "none" beside a requirement; a role
+  with a requirement asks for direct conveyance automatically.
+
+  Enforcement fails closed: registration, console sign-in, step-up
+  (bound and passkey redeem), the install claim and member portal sign-in
+  refuse a credential that does not meet its role's requirement, with one
+  generic error naming only the requirement. Sign-in re-checks the stored
+  record's AAGUID against the MDS blob held now, so a model revoked or a
+  key compromised since registration stops qualifying. When no current
+  metadata is available, the stored verified record stands, so an MDS
+  outage cannot lock everyone out.
+
+  The VTC refuses to start when an admin requirement would leave no
+  administrator with a qualifying passkey, and otherwise warns with the
+  count and DIDs of administrators who lack one. Passkey listings show
+  whether each passkey meets its role's requirement. The reference doc
+  covers config, levels, lockout and recovery.
+
+
+
 ## [0.18.0](https://github.com/OpenVTC/verifiable-trust-infrastructure/compare/vta-test-support-v0.17.0...vta-test-support-v0.18.0) — 2026-12-06
 
 

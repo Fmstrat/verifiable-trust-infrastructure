@@ -2,6 +2,478 @@
 
 Notable changes to the published crates. Generated from conventional commits by
 [git-cliff](https://git-cliff.org) when a release is cut — do not edit by hand.
+## [0.100.0](https://github.com/Fmstrat/verifiable-trust-infrastructure/compare/vta-service-v0.99.0...vta-service-v0.100.0) — 2026-12-07
+
+
+### Added
+
+- **hcp**: Tell the person's Management Client keys of each removal event ([#3138](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3138))
+
+The VTA tells the person's Management Client keys and the target of each removal event (requested, held, resumed, cancelled, applied, lapsed) with hcp/management-client/removal-notice/0.1 (trustoverip/dtgwg-trust-tasks-tf#1512): best effort, a stable noticeId, TSP then DIDComm with the reconnect resend, re-queued by the sweep for 24 hours, settled only by the recipient's acknowledgement.
+
+- **acl**: Per-room end times and a leaf lifetime cap on an entry's room scope ([#3135](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3135))
+
+* feat(acl)!: per-room end times and a leaf lifetime cap on an entry's room scope
+
+  Layer 2 of the data-rooms agent read limits design note ([#3130](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3130)).
+
+  An item of an entry's room list (`ext["org.openvtc.rooms"]` on
+  `acl/grant/0.3` and `acl/update/0.3`) may now be an object
+  `{ "roomId", "until" }`. From `until` on the room is out of scope, as if
+  unlisted (`AclEntry::may_present_in`), which ends `rooms/keys/present`,
+  `rooms/keys/act`, `seal` with `signAsPrincipal` and every member task for
+  that room with `permissionDenied`. Before it, the leaf `present` mints
+  expires no later than `until`.
+
+  An entry may also carry `ext["org.openvtc.presentation-lifetime-secs"]`, a
+  cap of 60 s to 4 h on each presentation leaf, so a withdrawal binds an
+  issued leaf sooner. The leaf's `validUntil` is the earliest of
+  `PRESENTATION_LIFETIME`, the cap and the room's end time, read from the
+  stored entry; the `rooms.keys.present` audit detail records them.
+
+  VTI-ACL-053 extends to both: a granter whose own entry ends a room at T
+  cannot write a later or absent end for it, and a capped granter cannot
+  write a longer or absent cap.
+
+  `acl/show` and `acl/list` render a room as a plain string unless it has
+  an end time, and the cap only when set, so entries without them read as
+  before. `rooms_from_ext` reads both forms and refuses unknown object
+  members; `pnm acl rooms` gains `--until`, `--leaf-lifetime` and
+  `--leaf-lifetime-none`, and `pnm acl get` shows rooms and the cap.
+
+- **webauthn**: MDS off by default, blob_file mode, signing-chain CRL checks ([#3118](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3118))
+
+* feat(webauthn)!: FIDO MDS blob_file mode, CRL checks of the BLOB signing chain, enclave default off
+
+  FIDO metadata can now be used on hosts without egress, the BLOB's signing
+  chain is checked for revocation as MDS3 requires, and an enclave VTA no
+  longer tries to fetch by default.
+
+  MDS default and offline mode (vti-passkey, vta-service):
+
+  - `[webauthn.attestation.mds] enabled` is now optional. Unset, it is on,
+    except in an enclave VTA build (vta-service's `tee` feature, which
+    vta-enclave turns on), where it is off. An explicit setting always wins.
+    `AttestationTrustConfig::build_store_with_mds_default` takes the host's
+    default; `build_store` keeps it on. Breaking: `MdsConfig::enabled` is an
+    `Option<bool>` (`MdsConfig::enabled_or` reads it).
+  - `mds.blob_file`: read the BLOB from a file instead of fetching it. It is
+    verified exactly as a fetched BLOB (signature, root, signer name,
+    nextUpdate, serial floor), read up to `max_bytes`, and re-read every
+    `refresh_hours`. It is exclusive with fetching: `url` must stay at its
+    default, nothing is fetched (BLOB or CRLs), and the store's BLOB cache is
+    neither read nor written. A file that is missing, unreadable, too large
+    or does not verify is logged and recorded in the metadata status, and
+    attestation is recorded unverified (metadataUnavailable); it never fails
+    startup or a registration.
+  - `mds.crl_files` (with `blob_file` only): the chain's CRLs, DER or PEM,
+    re-read and verified like fetched ones. Without them, revocation is not
+    checked in file mode: a warning naming the chain's CRL URLs is logged once
+    and the BLOB is used.
+  - One INFO line at startup says whether metadata is on and its source (URL
+    or file); each BLOB loaded with a new serial logs its serial and
+    nextUpdate.
+
+  CRL checking of the MDS signing chain (vti-webauthn `rp::crl`, vti-passkey):
+
+  - Each certificate below the root (the signer and every intermediate) must
+    be covered by a CRL from its issuer: issuer name matched, `cRLSign`, the
+    signature verified with aws-lc-rs under the issuer's key (the certificate
+    algorithm allowlist), thisUpdate/nextUpdate current, no critical
+    extension but a covering issuing distribution point (delta, indirect and
+    reason-partitioned CRLs are not used). Parsing is x509-parser, capped at
+    4 MiB.
+  - CRLs are fetched from the certificates' http distribution points through
+    the hardened foreign-fetch client (public hosts only, guarded DNS,
+    redirects re-checked, 30 s timeout, size cap, the refresh backoff) and
+    kept in memory until their nextUpdate. The cached BLOB is checked at
+    startup too.
+  - A revoked certificate refuses the BLOB and drops the BLOB held. A status
+    that cannot be determined refuses the BLOB and keeps the one held until
+    its nextUpdate. Neither blocks startup or registration.
+  - New store hooks: `AttestationTrustStore::mds_signing_chain` and
+    `discard_blob`.
+
+  Root expiry guard: `vti-webauthn/tests/mds_root_expiry.rs` fails once the
+  embedded GlobalSign Root CA - R3 (notAfter 2029-03-18) is within 365 days of
+  expiry, saying what to replace.
+
+  The `fuzz_webauthn_rp` target gains mode 7 (CRL files, CRL verification and
+  the revocation walk) with a GlobalSign R3 CRL seed. No new dependencies; the
+  vti-passkey tests use rcgen, aws-lc-rs and base64, already in the workspace.
+
+- **vta**: Ask for passkey attestation when enrolling a verification method (enroll-challenge 0.2) ([#3106](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3106))
+
+The VTA verifies and records a passkey verification method's attestation
+  ([#3075](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3075)), but could not ask for one: enroll-challenge 0.1's response has no
+  conveyance member, so the wallet decided alone.
+
+  vta/passkey-vms/enroll-challenge/0.2 (extends 0.1; pinned in vti-specs-vta)
+  adds `attestation`, WebAuthn's AttestationConveyancePreference, to the
+  response. The VTA states `[webauthn.attestation] passkey_vm` there:
+  "direct" by default, "none" or "indirect" by configuration. It is what the
+  relying party's own options request, and a preference only:
+  finish_enrollment still verifies whatever statement comes back and enrols
+  one that is weaker than asked, or none ("allow, record verified").
+
+  0.1 is still served, superseded by 0.2 (a SUPERSEDED_TASKS row counts it
+  and names the successor at document level). Its response never carries
+  `attestation`: 0.1's schema is closed and its generated Response is
+  deny_unknown_fields, so an older wallet would refuse the member. An older
+  wallet keeps choosing its own conveyance and still enrols. The REST
+  challenge route always carries the member, and the auth portal and
+  examples/vta-auth-demo now pass it to navigator.credentials.create instead
+  of a hard-coded "none".
+
+- **webauthn**: Require passkey attestation per role ([#3105](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3105))
+
+* feat(webauthn): require passkey attestation per role
+
+  Operators can now require attested authenticators for specific passkey
+  roles. The VTC reads [webauthn.attestation.require] (admin, step_up,
+  member); the VTA reads [webauthn.require] (one key per ACL role). Levels
+  are any (default), attested, configured and certified, with a
+  configurable certification floor (L1 by default). Unknown levels fail
+  config load, and so does conveyance "none" beside a requirement; a role
+  with a requirement asks for direct conveyance automatically.
+
+  Enforcement fails closed: registration, console sign-in, step-up
+  (bound and passkey redeem), the install claim and member portal sign-in
+  refuse a credential that does not meet its role's requirement, with one
+  generic error naming only the requirement. Sign-in re-checks the stored
+  record's AAGUID against the MDS blob held now, so a model revoked or a
+  key compromised since registration stops qualifying. When no current
+  metadata is available, the stored verified record stands, so an MDS
+  outage cannot lock everyone out.
+
+  The VTC refuses to start when an admin requirement would leave no
+  administrator with a qualifying passkey, and otherwise warns with the
+  count and DIDs of administrators who lack one. Passkey listings show
+  whether each passkey meets its role's requirement. The reference doc
+  covers config, levels, lockout and recovery.
+
+- **hcp**: The one store holds VC Evidence (credential-backed) entries ([#3104](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3104))
+
+The one store now holds VC Evidence (credential-backed) HCP entries: a verified credential is stored as the memory item's value exactly as verified (within the 64 KiB memory cap), the sidecar head marks its form, and a read restores it byte-for-byte so the proof still verifies and the status re-check still applies. A vta/memory put over such an item is refused for everyone (only the issuer may revise an issuer-attested entry, HCP 4.2.6); a delete withdraws it. Migration, hard delete and narrowing cover credential entries. Decision 12 of hcp-memory-one-store.md is amended.
+
+- Retire a cryptosuite by configuration (VTI-KEY-013) ([#3099](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3099))
+
+
+### Changed
+
+- **vta-vault**: Holder keys sign through custody, not as raw secrets ([#3145](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3145))
+
+Presenting a credential signed with the holder key extracted out of key
+  custody: an ed25519-dalek or p256 SigningKey for the SD-JWT kb-jwt, an
+  affinidi Secret for the Data Integrity consent receipt and presentation
+  proof, and raw SEC1 bytes for an mdoc DeviceAuth. The derived key lived
+  on, three times over, wherever those values went.
+
+  `HolderSigner` now holds the custody door's `RecordKey` and implements
+  the three libraries' signer traits (`JwtSigner`, the Data Integrity
+  `Signer`, mdoc's `CoseSigner`) over `RecordKey::sign_message`, so only a
+  signature leaves. `HolderKeys` and `MdocHolderKeys` carry that one
+  signer in place of `consent_secret` and `device_private`.
+
+  Breaking (vta-vault): `consent::create`, `consent::withdraw`,
+  `consent::holder_suite` and `present::present_di_vc` take
+  `&dyn affinidi_data_integrity::signer::Signer` instead of `&Secret`. A
+  `&Secret` still coerces at the call site.
+
+- **vta-keys**: The signing oracle signs inside key custody ([#3141](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3141))
+
+Slice 8 of the key engine (post-quantum design note, section 5.8.1:
+  signing in the engine). The signing oracle, sign_payload_bytes, used to
+  build signing secrets itself. It took an imported key's bytes from the
+  engine, and a derived key's Ed25519 seed or P-256 scalar from its
+  RecordKey. Both now sign where the key lives:
+
+  - RecordKey::sign_message signs with the record's key, EdDSA or ES256
+    as its key type says, and refuses any other type.
+  - KeyEngine::sign_with_imported unwraps an imported key and signs with
+    it, zeroizing the secret before it returns.
+
+  The oracle keeps every gate, its compatibility check between algorithm
+  and key type, and its audit row. Only the signature comes back to it.
+
+  Still to move: holder_keys (SD-JWT and mdoc), did:webs and did:webvh,
+  and the VTA's own secrets resolver. Each builds a signer object that a
+  foreign library requires, so each needs that library's signer trait
+  backed by the engine.
+
+  New test: a_record_key_signs_with_its_own_key_and_type.
+
+- **vta-service**: AppState holds the key engine, not the seed store ([#3140](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3140))
+
+Slice 7 of the key engine (post-quantum design note, section 5.8.1, census
+  target: AppState holds Arc<KeyEngine>, not seed_store). The seed store is
+  now reachable only through the engine, and the only accessor is
+  KeyEngine::instance_seed_store. It serves seed rotation, a backup's
+  sealed seed and a restore's seed adoption. Each of those is gated on
+  instance authority and listed in the key-custody census, which now
+  matches the accessor by name.
+
+  Breaking changes to vta-service's public structs:
+
+  - AppState and VtaState no longer have seed_store.
+  - ProvisionIntegrationDeps, ServiceOpDeps and did_webs::WebsDeps lose
+    seed_store. They already carried key_engine, and the seed store was
+    only passed along, never used.
+  - The persona test fixtures take &KeyEngine in place of a seed store.
+
+- **vta-external**: Sealed secrets open through the key engine ([#3131](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3131))
+
+Slice 4 of the key engine (post-quantum design note, section 5.8.1). Three
+  subsystems loaded the seed themselves only to wrap and unwrap secrets
+  under the imported-secret KEK. Each now asks the engine, which never hands
+  out the seed. Those subsystems are the PCS engine state, the calendar
+  connectors' OAuth tokens and CalDAV passwords, and external accounts'
+  secrets.
+
+  - KeyEngine gains imported_secret_under and store_imported_secret_under.
+    Both are pinned to a named seed generation, so a secret still opens
+    under the generation that sealed it after a seed rotation.
+  - vta_external::store::{store_secret, load_secret} take &KeyEngine in place
+    of &dyn SeedStore. This is a breaking change to a published crate.
+
+  The key custody census loses its entries for vta-external/src/store.rs,
+  operations/calendar_connectors/mod.rs and operations/pcs.rs.
+
+- **vta-keys**: Did:webvh update and rotation derive through the key engine ([#3129](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3129))
+
+Slice 3 of the key engine (post-quantum design note, section 5.8.1). The
+  did:webvh update path held the seed store and derived keys itself: four raw
+  seed accesses in update/keys.rs and two in update/rotate.rs. They now go
+  through the engine and the custody doors.
+
+  - Public keys for new update keys and rotated methods come from
+    KeyEngine::public_key_at, which returns only the public key.
+  - Secrets for signing an update come from a new custody door,
+    derive_secret_in_base. It derives a key recorded outside the key store
+    only when its path lies strictly within the DID's context base and
+    outside the instance-secret root (m/26'/10'). A refusal is logged with
+    security_alert and returned as Forbidden. Before this, a stored handle
+    naming any path was derived without a check.
+  - WebvhDeps carries key_engine in place of seed_store. This is a breaking
+    change to that struct and to passkey_vm_cleanup's signature.
+
+  The key custody census drops the six update-path entries. custody.rs
+  grows by one for the new door.
+
+- **vta-keys**: Mint fresh keys through the key engine ([#3117](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3117))
+
+The key engine now mints. Fresh keys at paths allocated under a base the
+  caller has already authorized come back from the engine; the seed they
+  were derived from never leaves vta-keys. The engine operations are
+  `entity_keys`, `entity_keys_with_preference`, `additional_signing_key`,
+  `pre_rotation_keys`, `sealed_transfer_key`, `did_key` and `public_key_at`.
+  `store_imported_secret` wraps an imported key under the seed KEK.
+
+  Moved behind the engine:
+  - `keys/create` (`public_key_at`) and `keys/import` (`store_imported_secret`)
+  - provision-integration's did:key mint
+  - did:webs create, update and rotation keys
+  - did:webvh create: entity, slot, sealed-transfer and pre-rotation keys
+
+  `CreateDidWebvhDeps` loses its `seed_store` field, so creation cannot
+  reach the raw seed.
+
+  Which base or path a caller may mint under is still the operation's
+  question, asked before it calls the engine (the context ACL,
+  `authorize_explicit_key_path`).
+
+- **vta-keys**: Custody doors derive through a key engine ([#3109](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3109))
+
+The custody doors in `vta_keys::custody` now take a `KeyEngine` instead of
+  a `&dyn SeedStore`. The engine owns the node's seed store and loads the
+  seed only for a door in vta-keys (`KeyEngine::load_seed` is crate-private),
+  so code handed an engine reaches keys only through the doors. This is the
+  first slice of the key engine.
+
+  - `AppState` (and the DIDComm `VtaState`) carry `key_engine: Arc<KeyEngine>`;
+    every custody call site passes it.
+  - New door `derive_delegated_identity_key`: `operations::key_custody`
+    no longer loads the seed itself.
+  - `KeyEngine::imported_secret` unwraps one named imported key under the
+    seed KEK, so key export, the signing oracle and did:webvh key loading no
+    longer load the raw seed.
+  - The deps bundles that reach a door (`CreateDidWebvhDeps`, `WebsDeps`,
+    `ServiceOpDeps`, `ProvisionIntegrationDeps`, `ExportDeps`,
+    `SigningContext`) carry the engine.
+
+
+
+### Documentation
+
+- **hcp**: Bring the HCP plan, task list and design note up to date ([#3108](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3108))
+
+Brings hcp-plan.md, hcp-tasks.md, hcp.md and feature-flags.md up to date with what is on main (C9, the Management Client and its keys, one-scan, context sources, the one store and its migration, VC Evidence and the status re-check, vta-hcp-client, the TSP and stack fixes), with every undecided item still marked open; and corrects the served count and import's evidence rule.
+
+
+
+### Fixed
+
+- **acl**: Read-modify-write of an ACL entry is conditional ([#3144](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3144))
+
+* fix(acl): read-modify-write of an ACL entry is conditional
+
+  Every writer that read an ACL entry, changed it and stored it back did so
+  with an unconditional store. A device heartbeat (or register, disable,
+  wipe, set-wake) that read the entry just before an administrator narrowed
+  it - a room end time, a leaf-lifetime cap, a scope change, an expiry -
+  wrote the older entry back, and the narrowing was silently lost after the
+  administrator had been told it succeeded.
+
+  vti-common gains a compare-and-set on the bytes read:
+  replace_acl_entry_if_unchanged, delete_acl_entry_if_unchanged and
+  modify_acl_entry, which re-reads and re-applies the caller's change up to
+  ACL_ENTRY_WRITE_ATTEMPTS times and returns Conflict, with nothing written,
+  when every attempt loses. The existing update_acl_entry_versioned was not
+  enough: it compares the version, and most writers do not move it.
+
+- **audit**: No signature leaves without its audit row ([#3120](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3120))
+- **audit**: Log what each retention sweep removes ([#3113](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3113))
+
+The VTA's audit retention sweep ran every session_cleanup_interval and
+  threw away the count it returned: success was silent and a failure was a
+  bare "audit cleanup error". An operator asking whether pruning works had
+  to run pnm audit verify and read the watermark line. On the VTA Farm a
+  storage incident raised exactly that question.
+
+- **hcp**: Only the Management Client deletes a context holding HCP entries ([#3127](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3127))
+
+With the hcp feature, a context holding HCP entries is deleted only by a key on the Management Client list in effect; anyone else is refused permissionDenied before anything is removed.
+
+- **hcp**: Gate vta/memory withdrawals; admit the agent's entries/create under a write grant ([#3125](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3125))
+
+A vta/memory delete withdraws an HCP entry only for a key on the Management Client list in effect or the entry's creator (a Context Client or vta/memory writer); hcp/entries/create is admitted for an agent under a write grant.
+
+- **hcp**: Hold Management Client removals under config; notListed under none ([#3119](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3119))
+
+Hold Management Client removals while [hcp] management_client names it, with a fresh delay once it no longer does; answer notListed for remove, primary and cancelRemoval where no list is in effect (trustoverip/dtgwg-trust-tasks-tf#1511).
+
+- **rooms**: A delegate may write a room's profile as its own member identity ([#3112](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3112))
+
+* fix(rooms): a delegate may write a room's profile as its own member identity
+
+  The delegate gate on the rooms custody tasks is now decided for the member
+  the request acts as, once resolved. A caller whose authenticated DID is that
+  member is nobody's delegate and is admitted whatever its ACL role or declared
+  kind; acting as any other member stays refused. This unblocks a VTC, which
+  writes community room profiles at its VTA as its own DID on an initiator
+  entry and was refused on every attempt.
+
+  Applied to rooms/keys/profile/write, act (a delegate must name itself as
+  issuer), seal signAsPrincipal (author), chain and watch (including the
+  standing re-check for armed watches). Specs: profile/write 0.1 Authorization,
+  act 0.12 item 3, seal 0.3 items 2, watch 0.2 item 1, chain 0.3.
+
+- **health**: Fail /livez once the store is poisoned ([#3101](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3101))
+
+fjall poisons a database when a flush, a journal write or a background
+  worker fails, and from then on refuses every write until the database is
+  reopened. Its own guidance (fjall::Error::Poisoned) is to let the
+  application crash and recover. /livez checked nothing but the HTTP
+  server, on the reasoning that a restart cures no storage trouble, so a
+  poisoned VTA stayed up, unready and refusing every write, until someone
+  restarted it: on the VTA Farm on 6 Dec 2026 that was 100 minutes, with
+  the readiness probe failing every 2 seconds and every sweeper, the audit
+  checkpoint and shutdown's persist failing alongside it. The restart
+  cleared it.
+
+  ReadinessProbe now records when its store check fails with Poisoned, and
+  ReadinessProbe::liveness answers 503 {"status":"storePoisoned"} from then
+  on. It runs the same cached check as readiness, so a deployment probing
+  only liveness still learns of it. Every other failure (a missing data
+  directory, a slow disk, a timed-out check, the mediator) leaves the
+  process live, as before: a restart cures none of them. The VTA and VTC
+  route /livez to it; vti_common::health::livez stays for a service with
+  no store.
+
+  The local store probe now flushes the journal before checking the data
+  directory, so a store that is both poisoned and missing its directory is
+  recognised as poisoned rather than masked by the directory check.
+
+  A test poisons a real fjall database (a flush into a removed tables
+  directory) and checks liveness fails.
+
+
+
+### Security
+
+- **vta-service**: Offline key commands derive through the key engine and custody ([#3134](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3134))
+
+Slice 6 of the key engine (post-quantum design note, section 5.8.1).
+  Several offline operator commands still loaded the seed and derived keys
+  themselves. They now go through the engine and key custody's record door,
+  the same as the service:
+
+  - `vta create-did-key` and `vta did-webvh create`
+  - `vta keys secrets`
+  - `vta auth sign-challenge` and `vta export-admin`
+
+- **vta-service**: The VTA's own identity keys load through key custody ([#3133](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3133))
+
+Slice 5 of the key engine (post-quantum design note, section 5.8.1). Two
+  places derived the VTA's own signing and key-agreement keys from the raw
+  seed: boot (init_auth) and the offline `vta status` trust-ping. Both now
+  go through key custody's record door: authorize_record_derivation, then
+  load through the engine.
+
+  - Boot uses key_custody::derive_record_key. A record whose path is outside
+    its context's base, is not a derived key, or lies in the instance-secret
+    root is refused. The refusal is audited as key.custody_violation and
+    logged with security_alert, and auth stays down, instead of the VTA
+    serving that key as its own. Before this, boot derived whatever path the
+    record named.
+  - Each key is derived under the seed generation its own record names.
+    Before this, boot derived the key-agreement key under the signing
+    record's generation. `vta status` used the active seed for both, which
+    is wrong after a seed rotation.
+  - The audit sink and the key engine are now built before init_auth.
+    AppState takes the same engine.
+
+  The key custody census loses its entries for server.rs and status.rs.
+  New test: boot_refuses_an_own_identity_key_outside_its_context_base.
+
+- **hcp**: Cap the live entries one Context Client creates per context ([#3132](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3132))
+
+A Context Client may hold at most [hcp] max_entries_per_client live HCP entries it created in one context (default 10000); a create past it is refused unavailable with retryAfter, counted under the one namespace lock.
+
+- Close open low findings, slice 2 (SEC-4254) ([#3122](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3122))
+- Close open low findings, slice 1 (SEC-4254) ([#3126](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3126))
+- Close open low findings, slice 4 (SEC-4254) ([#3123](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3123))
+
+Fixed with tests:
+  - VTI-B166: authz-context guard strips cfg(test) items by brace matching
+    instead of truncating at the first marker; fixture tests run in CI.
+  - VTI-B168: a live memory record without key/value/version is a decode
+    error, not silently dropped (wipe could report a context empty).
+  - VTI-B170/B172: pushes to several profiles share one binding scan.
+  - VTI-B180: step-up approve-response authorizes the signer against a
+    peeked pending step-up before consuming it.
+  - VTI-B196: did:peer invitation keys must be assertionMethod Ed25519.
+
+  Rejected with reasons in the PR: B167, B175, B181, B185, B188, B189,
+  B190, B192, B194, B200.
+
+  Also removes a committed .pyc and ignores __pycache__/.
+
+- Close open low findings, slice 3 (SEC-4254) ([#3121](https://github.com/Fmstrat/verifiable-trust-infrastructure/pull/3121))
+
+* security: close open low findings, slice 3 (SEC-4254)
+
+  Fix VTI-B093 (caught-host gate is now a read allowlist), B096 (durable
+  audit row for passkey login), B101 (per-approver NoRoute warn throttle),
+  B121 (retry invite revoke, report a live old invite), B122 (npm installs
+  with --ignore-scripts), B135 (amortised limiter sweep), B153 (length bound
+  before multibase decode), B165 (shell-quote pasteable command values).
+
+  B107, B109, B115, B123, B133, B137, B138, B148, B150, B161 and B162 are
+  rejected with reasons in the PR description.
+
+
+
 ## [0.99.0](https://github.com/OpenVTC/verifiable-trust-infrastructure/compare/vta-service-v0.98.0...vta-service-v0.99.0) — 2026-12-06
 
 
